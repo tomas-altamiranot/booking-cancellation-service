@@ -7,9 +7,10 @@ in the model.
 from __future__ import annotations
 
 import pandas as pd
-from sklearn.metrics import (average_precision_score, confusion_matrix,
-                             f1_score, precision_score, recall_score,
-                             roc_auc_score)
+import numpy as np
+from sklearn.metrics import (average_precision_score, brier_score_loss,
+                             confusion_matrix, f1_score, precision_score,
+                             recall_score, roc_auc_score)
 
 SEED = 42
 TEST_SIZE = 0.2
@@ -58,3 +59,26 @@ def as_tables(rows: list[dict]) -> tuple[str, str]:
     df = pd.DataFrame(rows)
     return (df[METRIC_COLS].round(4).to_markdown(index=False),
             df[MATRIX_COLS].to_markdown(index=False))
+
+
+def calibration(model, X, y, n_bins: int = 10) -> tuple[pd.DataFrame, float, float]:
+    """Do the predicted probabilities mean what they say?
+
+    A model can rank well and still be wrong about magnitudes. Choosing a
+    cut-off by comparing the cost of a missed cancellation against the cost of
+    a false alarm only works if "0.80" really does mean eight in ten. This
+    bins the predictions and compares each bin's claim against what actually
+    happened.
+    """
+    proba = model.predict_proba(X)[:, 1]
+    edges = np.append(np.linspace(0, 1, n_bins + 1)[:-1], 1.001)
+    df = pd.DataFrame({"p": proba, "y": np.asarray(y)})
+    df["bin"] = pd.cut(df["p"], edges, right=False)
+    out = (df.groupby("bin", observed=True)
+             .agg(bookings=("y", "size"), predicted=("p", "mean"),
+                  observed=("y", "mean")))
+    out["error"] = (out["observed"] - out["predicted"]).round(4)
+    out = out.round(4).reset_index().astype({"bin": str})
+    brier = brier_score_loss(y, proba)
+    baseline = brier_score_loss(y, np.full(len(y), float(np.mean(y))))
+    return out, brier, baseline

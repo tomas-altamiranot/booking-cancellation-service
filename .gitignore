@@ -6,6 +6,7 @@ __pycache__/
 venv/
 .ipynb_checkpoints/
 mlruns/
+models/*.joblib
 models/*.pkl
 .env
 .DS_Store
