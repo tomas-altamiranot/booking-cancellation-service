@@ -1,0 +1,11 @@
+data/*
+!data/.gitkeep
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.ipynb_checkpoints/
+mlruns/
+models/*.pkl
+.env
+.DS_Store
