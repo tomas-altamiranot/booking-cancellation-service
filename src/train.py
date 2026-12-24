@@ -11,18 +11,16 @@ from pathlib import Path
 
 import pandas as pd
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import (average_precision_score, classification_report,
-                             confusion_matrix, f1_score, precision_score,
-                             recall_score, roc_auc_score)
+from sklearn.metrics import classification_report
 from sklearn.model_selection import StratifiedKFold, cross_val_score, train_test_split
 from sklearn.pipeline import Pipeline
 
-from data import TARGET, load
+from data import load
+from evaluate import SEED, TEST_SIZE, as_tables, score_both_sets
 from features import build_preprocessor, prepare
 
 ROOT = Path(__file__).resolve().parent.parent
 REPORTS = ROOT / "reports"
-SEED = 42
 
 
 def build_model(class_weight: str | None) -> Pipeline:
@@ -33,22 +31,6 @@ def build_model(class_weight: str | None) -> Pipeline:
     ])
 
 
-def evaluate(model: Pipeline, X, y, label: str) -> dict:
-    pred = model.predict(X)
-    proba = model.predict_proba(X)[:, 1]
-    tn, fp, fn, tp = confusion_matrix(y, pred).ravel()
-    return {
-        "set": label,
-        "n": len(y),
-        "accuracy": (tp + tn) / len(y),
-        "precision": precision_score(y, pred, zero_division=0),
-        "recall": recall_score(y, pred, zero_division=0),
-        "f1": f1_score(y, pred, zero_division=0),
-        "roc_auc": roc_auc_score(y, proba),
-        "pr_auc": average_precision_score(y, proba),
-        "tn": tn, "fp": fp, "fn": fn, "tp": tp,
-    }
-
 
 def main() -> int:
     df = load()
@@ -57,7 +39,7 @@ def main() -> int:
     # Stratified so both splits carry the same cancellation rate; without it the
     # test set's class balance drifts and the metrics move with it.
     X_tr, X_te, y_tr, y_te = train_test_split(
-        X, y, test_size=0.2, stratify=y, random_state=SEED)
+        X, y, test_size=TEST_SIZE, stratify=y, random_state=SEED)
     print(f"train {len(X_tr):,}  test {len(X_te):,}  "
           f"rate {y_tr.mean():.4f} / {y_te.mean():.4f}")
 
@@ -77,15 +59,9 @@ def main() -> int:
 
         model.fit(X_tr, y_tr)
         models[name] = model
-        rows.append(evaluate(model, X_te, y_te, f"test / {name}"))
+        rows += score_both_sets(model, X_te, y_te, f"logistic ({name})")
 
-        # The decision the business can act on lives outside the tour-operator
-        # block bookings, so it is scored separately. See reports/eda.md.
-        mask = X_te["deposit_type"] == "No Deposit"
-        rows.append(evaluate(model, X_te[mask], y_te[mask],
-                             f"test, No Deposit only / {name}"))
-
-    res = pd.DataFrame(rows)
+    metrics, matrices = as_tables(rows)
     base = 1 - y_te.mean()
 
     out = ["# Baseline — logistic regression\n",
@@ -99,10 +75,8 @@ def main() -> int:
            "`src/features.py`.\n",
            "\n## Cross-validation on the training set\n", *cv_lines,
            "\n\n## Test set\n",
-           res[["set", "n", "accuracy", "precision", "recall", "f1",
-                "roc_auc", "pr_auc"]].round(4).to_markdown(index=False),
-           "\n\n## Confusion matrices\n",
-           res[["set", "tn", "fp", "fn", "tp"]].to_markdown(index=False),
+           metrics,
+           "\n\n## Confusion matrices\n", matrices,
            "\n\n`fn` is a cancellation the model missed; `fp` is a booking it "
            "flagged that would have been kept.\n",
            "\n## Full report, balanced model, full test set\n```\n"
@@ -113,8 +87,8 @@ def main() -> int:
     REPORTS.mkdir(exist_ok=True)
     (REPORTS / "baseline.md").write_text("\n".join(out), encoding="utf-8")
     print(f"\nwrote {REPORTS / 'baseline.md'}")
-    print(res[["set", "accuracy", "precision", "recall", "f1", "pr_auc"]]
-          .round(4).to_string(index=False))
+    print(pd.DataFrame(rows)[["set", "accuracy", "precision", "recall", "f1",
+                              "pr_auc"]].round(4).to_string(index=False))
     return 0
 
 
