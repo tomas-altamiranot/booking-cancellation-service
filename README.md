@@ -48,6 +48,73 @@ Work in progress. See commit history.
 
 Python · pandas · scikit-learn · LightGBM · FastAPI · Docker · MLflow · pytest
 
+## Running it
+
+```bash
+pip install -r requirements.txt
+python src/data.py          # downloads the dataset
+python src/eda.py           # regenerates reports/eda.md
+python src/train.py         # logistic regression baseline
+python src/train_lgbm.py    # tuned LightGBM, saves models/model.joblib
+uvicorn api.main:app --reload
+pytest
+```
+
+## The API
+
+| Endpoint | Purpose |
+|---|---|
+| `POST /predict` | Scores one booking. Takes an optional `threshold` query parameter. |
+| `GET /health` | Whether a model is loaded. Reports `degraded` rather than failing when none is. |
+| `GET /model-info` | Hyperparameters and held-out metrics of the model being served. |
+
+The default cut-off is **0.44**, chosen by maximising F1 over cross-validated
+predictions on the training set. 0.50 is an arbitrary default, not a neutral
+one, and the right value depends on what a missed cancellation costs against
+what a false alarm costs. That is a business decision, so the endpoint takes
+the threshold per request.
+
+The probabilities are calibrated well enough to carry such a decision:
+binned against outcomes, the largest gap between what a bin claims and what
+happened is 0.047, and the Brier score is 0.0775 against 0.2332 for
+predicting the base rate. Details in `reports/model.md`.
+
+## Tests
+
+`pytest` — 18 tests. They do not check that the model is accurate; the
+reports do that. They pin the invariants that would otherwise break quietly:
+
+- The leaky columns never reach the model. This is the one that matters. A
+  model trained on `reservation_status` scores near-perfectly and is
+  worthless, and nothing crashes to tell you — the metrics just improve.
+- Validation rejects impossible inputs with 422 instead of scoring them. A
+  model will return a confident number for nonsense.
+- The threshold is honoured rather than hard-coded, so the same booking can
+  come back with opposite verdicts at 0.01 and 0.99.
+- A country unseen in training degrades instead of raising.
+
+Both leakage guards were checked by mutation: the guard was removed, the
+suite was confirmed to fail, and the guard was restored. The first attempt at
+one of these tests looped over the source module's own list of forbidden
+columns, so deleting a name from that list also stopped the test from
+checking it. It passed the mutation and caught nothing. It now names the
+columns itself — a test has to state the invariant independently of the code
+it guards.
+
+## Docker
+
+```bash
+docker build -t booking-cancellation .
+docker run -p 8000:8000 -v "$PWD/models:/app/models:ro" booking-cancellation
+```
+
+The model is mounted rather than baked in, so retraining does not require an
+image rebuild and an 11 MB binary stays out of version control. The container
+runs unprivileged.
+
+**Not yet verified.** It was written where no Docker daemon was available, so
+it has never been built. Treat the build as untested until it runs.
+
 ## Data
 
 `data/` is not tracked. Run `python src/data.py` to download the dataset.

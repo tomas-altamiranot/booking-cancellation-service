@@ -1,0 +1,10 @@
+data/
+models/
+reports/
+notebooks/
+tests/
+.git/
+.venv/
+__pycache__/
+*.pyc
+mlruns/
