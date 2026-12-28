@@ -101,6 +101,39 @@ checking it. It passed the mutation and caught nothing. It now names the
 columns itself — a test has to state the invariant independently of the code
 it guards.
 
+## Experiment tracking
+
+Every training run is recorded: parameters, metrics, the git commit behind
+them, and the reports as artefacts.
+
+```bash
+mlflow ui --backend-store-uri sqlite:///mlflow.db
+```
+
+The reports in `reports/` describe whichever run happened to be last, because
+each run overwrites them. Tracking is what makes "was the previous setup
+better?" answerable. All 25 configurations the search tried are recorded as
+nested runs, not just the winner — the 24 that lost are the evidence that the
+winner was worth choosing.
+
+Runs go to SQLite rather than a directory of files: MLflow 3 deprecated the
+file backend, and SQL is a better interface for the question "which settings
+scored best" anyway.
+
+```sql
+SELECT r.name, ROUND(m.value, 4) AS cv_pr_auc
+FROM runs r JOIN metrics m ON m.run_uuid = r.run_uuid
+WHERE m.key = 'cv_pr_auc' ORDER BY m.value DESC LIMIT 5;
+```
+
+Metric names carry the full model label. A first version kept only the part
+after the slash, so `logistic (balanced) / No Deposit` and
+`lightgbm (tuned) / No Deposit` both wrote to `no_deposit__f1`, and two models
+shared one metric while every chart still rendered.
+
+MLflow telemetry is disabled in `src/tracking.py`. Nothing here contacts a
+server.
+
 ## Docker
 
 ```bash

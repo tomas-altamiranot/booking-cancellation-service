@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import mlflow
 import pandas as pd
 from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import classification_report
@@ -18,6 +19,7 @@ from sklearn.pipeline import Pipeline
 from data import load
 from evaluate import SEED, TEST_SIZE, as_tables, score_both_sets
 from features import build_preprocessor, prepare
+from tracking import log_files, log_scores, run as tracked_run
 
 ROOT = Path(__file__).resolve().parent.parent
 REPORTS = ROOT / "reports"
@@ -44,7 +46,7 @@ def main() -> int:
           f"rate {y_tr.mean():.4f} / {y_te.mean():.4f}")
 
     rows, cv_lines = [], []
-    models = {}
+    models, cv_stats = {}, {}
     for name, weight in [("plain", None), ("balanced", "balanced")]:
         model = build_model(weight)
 
@@ -55,6 +57,7 @@ def main() -> int:
         cv_lines.append(f"- **{name}** PR-AUC across 5 folds: "
                         f"{cv.mean():.4f} +/- {cv.std():.4f}  "
                         f"(min {cv.min():.4f}, max {cv.max():.4f})")
+        cv_stats[name] = (float(cv.mean()), float(cv.std()))
         print(cv_lines[-1])
 
         model.fit(X_tr, y_tr)
@@ -86,6 +89,16 @@ def main() -> int:
 
     REPORTS.mkdir(exist_ok=True)
     (REPORTS / "baseline.md").write_text("\n".join(out), encoding="utf-8")
+    # The baseline is tracked too: a candidate that beats nothing on record
+    # has not been shown to beat anything.
+    for name in models:
+        with tracked_run(f"logistic-{name}", model="logistic_regression",
+                         seed=SEED, class_weight=str(name)):
+            log_scores([r for r in rows if f"({name})" in r["set"]])
+            mlflow.log_metric("cv_pr_auc_mean", cv_stats[name][0])
+            mlflow.log_metric("cv_pr_auc_std", cv_stats[name][1])
+            log_files(REPORTS / "baseline.md")
+
     print(f"\nwrote {REPORTS / 'baseline.md'}")
     print(pd.DataFrame(rows)[["set", "accuracy", "precision", "recall", "f1",
                               "pr_auc"]].round(4).to_string(index=False))

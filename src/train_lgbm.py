@@ -13,6 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import joblib
+import mlflow
 
 import matplotlib
 matplotlib.use("Agg")
@@ -29,6 +30,8 @@ from data import load
 from evaluate import (SEED, TEST_SIZE, as_tables, calibration,
                       score_both_sets)
 from features import build_preprocessor, prepare
+from tracking import (log_files, log_scores, log_search,
+                      run as tracked_run)
 from train import build_model as build_baseline
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -215,6 +218,27 @@ def main() -> int:
     ]
     REPORTS.mkdir(exist_ok=True)
     (REPORTS / "model.md").write_text("\n".join(out), encoding="utf-8")
+
+    # Record the run: every configuration tried, the winner's test metrics and
+    # the reports as artefacts. reports/model.md is overwritten by the next
+    # run; this is not.
+    with tracked_run("lightgbm-tuned", model="lightgbm", seed=SEED,
+                     n_candidates=len(search.cv_results_["params"]),
+                     cv_folds=3, search_metric="average_precision", **params):
+        log_search(search)
+        # Only this model's rows: the baseline has its own runs, from
+        # src/train.py, and mixing them here would attribute its scores to
+        # this run.
+        log_scores([r for r in rows if r["set"].startswith("lightgbm")])
+        mlflow.log_metric("cv_pr_auc_best", float(search.best_score_))
+        mlflow.log_metric("brier", float(brier))
+        mlflow.log_metric("brier_base_rate", float(cal_base))
+        mlflow.log_metric("calibration_max_error", float(cal["error"].abs().max()))
+        mlflow.log_metric("default_threshold", float(threshold))
+        mlflow.log_metric("search_minutes", round(took / 60, 2))
+        log_files(REPORTS / "model.md", FIGURES / "pr_curve.png",
+                  MODELS / "metadata.json")
+
     print(f"wrote {REPORTS / 'model.md'}")
     print(pd.DataFrame(rows)[["set", "accuracy", "precision", "recall", "f1",
                               "pr_auc"]].round(4).to_string(index=False))
